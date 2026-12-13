@@ -18,7 +18,7 @@ set(GGML_LLAMAFILE ON CACHE BOOL "")  # tiled CPU GEMMs for quantized weights (Q
 set(GGML_CUDA_GRAPHS ON CACHE BOOL "")
 # -march=native on a CPU with AVX-VNNI emits vpdpbusd; binutils < 2.36 cannot assemble it (lab: binutils 2.35).
 # Check the toolchain end to end (compile + assemble); if it fails, keep native but without AVX-VNNI.
-if (GGML_NATIVE OR NOT DEFINED GGML_NATIVE)
+if ((GGML_NATIVE OR NOT DEFINED GGML_NATIVE) AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     include(CheckCSourceCompiles)
     set(CMAKE_REQUIRED_FLAGS "-march=native")
     check_c_source_compiles("
@@ -56,3 +56,8 @@ target_link_libraries(ttf-home PRIVATE ttf_engine)
 
 add_executable(test-ttf-ops tests/test_ttf_ops.cpp)
 target_link_libraries(test-ttf-ops PRIVATE ttf_engine)
+
+if (GGML_METAL)
+    add_executable(test-tq-metal tests/test_tq_metal.cpp)
+    target_link_libraries(test-tq-metal PRIVATE ttf_engine)
+endif()
