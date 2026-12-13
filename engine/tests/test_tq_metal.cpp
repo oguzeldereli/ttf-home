@@ -18,6 +18,8 @@
 #include <random>
 #include <vector>
 
+extern "C" void dequantize_row_tq1_0(const void * x, float * y, int64_t k);
+
 namespace {
 
 struct Case {
@@ -146,6 +148,36 @@ int main(int argc, char ** argv) {
         const std::vector<float> x = rand_x(rng, (size_t) cs.B2 * (size_t) cs.B3 * (size_t) cs.T * (size_t) cs.K);
         fails += check_case("metal", metal, cpu, cs.strict ? metal_tol : cpu_tol, cs, wref, wb, x);
         if (cs.act == GGML_TYPE_F32) { // the CPU backend has no TQ1_P/TQ1_0 x F16 path
+            fails += check_case("cpu  ", cpu, cpu, cs.ctol > 0.0 ? cs.ctol : cpu_tol, cs, wref, wb, x);
+        }
+    }
+
+    // TQ1_0: rows are scaled per 256-block by 0.01..100 across blocks, so a
+    // kernel that reads the wrong block scale cannot pass. The oracle
+    // dequantizes the packed rows with the CPU dequantizer.
+    const Case cases0[] = {
+        { GGML_TYPE_TQ1_0, 2560, 37, 1,  1, 1, GGML_TYPE_F32, true, 0 },
+        { GGML_TYPE_TQ1_0, 2560, 64, 17, 1, 1, GGML_TYPE_F32, true, 0 },
+        { GGML_TYPE_TQ1_0, 2560, 37, 17, 1, 1, GGML_TYPE_F16, true, 0 },
+        { GGML_TYPE_TQ1_0, 5120, 33, 1,  1, 1, GGML_TYPE_F32, true, 0 },
+        { GGML_TYPE_TQ1_0,  256, 1,  1,  1, 1, GGML_TYPE_F32, true, 0.25 },
+    };
+    for (const Case & cs : cases0) {
+        const size_t row_bytes = ggml_row_size(cs.type, cs.K);
+        std::vector<uint8_t> wb((size_t) cs.N * row_bytes, 0);
+        std::vector<float> wref((size_t) cs.N * (size_t) cs.K);
+        std::vector<float> row((size_t) cs.K);
+        for (int64_t n = 0; n < cs.N; ++n) {
+            for (int64_t k = 0; k < cs.K; ++k) {
+                static const float scales[5] = { 0.01f, 0.1f, 1.0f, 10.0f, 100.0f };
+                row[(size_t) k] = rand_x(rng, 1)[0] * scales[(k / 256) % 5];
+            }
+            ggml_quantize_chunk(cs.type, row.data(), wb.data() + (size_t) n * row_bytes, 0, 1, (size_t) cs.K, nullptr);
+            dequantize_row_tq1_0(wb.data() + (size_t) n * row_bytes, wref.data() + (size_t) n * (size_t) cs.K, cs.K);
+        }
+        const std::vector<float> x = rand_x(rng, (size_t) cs.T * (size_t) cs.K);
+        fails += check_case("metal", metal, cpu, metal_tol, cs, wref, wb, x);
+        if (cs.act == GGML_TYPE_F32) {
             fails += check_case("cpu  ", cpu, cpu, cs.ctol > 0.0 ? cs.ctol : cpu_tol, cs, wref, wb, x);
         }
     }

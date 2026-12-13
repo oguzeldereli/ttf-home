@@ -1517,15 +1517,16 @@ static bool ggml_metal_supports_mul_mat_op(
         bool mm_path) {
     if (!has_simdgroup_reduction ||
         op->src[0]->type == GGML_TYPE_F8_E4M3 ||
-        op->src[0]->type == GGML_TYPE_NVFP4 ||
-        op->src[0]->type == GGML_TYPE_TQ1_0) {
+        op->src[0]->type == GGML_TYPE_NVFP4) {
         return false;
     }
 
-    // TQ1_P: mat-vec kernel for F32 activations, mat-mat kernels for F32/F16
-    // activations; no MUL_MAT_ID yet. Anything else keeps the CPU fallback.
-    if (op->src[0]->type == GGML_TYPE_TQ1_P) {
-        return op->op == GGML_OP_MUL_MAT && op->src[0]->ne[0] % 160 == 0 &&
+    // TQ1_P (160) and TQ1_0 (256): mat-vec kernel for F32 activations, mat-mat
+    // kernels for F32/F16 activations; no MUL_MAT_ID yet. Anything else keeps
+    // the CPU fallback.
+    if (op->src[0]->type == GGML_TYPE_TQ1_P || op->src[0]->type == GGML_TYPE_TQ1_0) {
+        const int64_t blck = op->src[0]->type == GGML_TYPE_TQ1_P ? 160 : 256;
+        return op->op == GGML_OP_MUL_MAT && op->src[0]->ne[0] % blck == 0 &&
                ((op->src[1]->type == GGML_TYPE_F32 && !mm_path) ||
                 (mm_path && (op->src[1]->type == GGML_TYPE_F32 || op->src[1]->type == GGML_TYPE_F16)));
     }
