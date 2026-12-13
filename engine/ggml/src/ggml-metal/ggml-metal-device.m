@@ -1518,9 +1518,14 @@ static bool ggml_metal_supports_mul_mat_op(
     if (!has_simdgroup_reduction ||
         op->src[0]->type == GGML_TYPE_F8_E4M3 ||
         op->src[0]->type == GGML_TYPE_NVFP4 ||
-        op->src[0]->type == GGML_TYPE_TQ1_0 ||
-        op->src[0]->type == GGML_TYPE_TQ1_P) {
+        op->src[0]->type == GGML_TYPE_TQ1_0) {
         return false;
+    }
+
+    // TQ1_P: only the F32 mat-vec kernel exists (no mat-mat, no MUL_MAT_ID yet);
+    // anything else keeps the CPU fallback.
+    if (op->src[0]->type == GGML_TYPE_TQ1_P) {
+        return op->op == GGML_OP_MUL_MAT && op->src[1]->type == GGML_TYPE_F32 && !mm_path && op->src[0]->ne[0] % 160 == 0;
     }
 
     if (op->src[1]->type != GGML_TYPE_F16) {
