@@ -2,7 +2,10 @@
 // double-precision oracle over the dequantized weights, on the CPU backend
 // and on the Metal backend. Error is relative RMS over all outputs.
 // Strict cases assert the MUL_MAT node was placed on the requested backend,
-// so a gate regression cannot silently fall back to CPU.
+// so a gate regression cannot silently fall back to CPU. The CPU path
+// quantizes F32 activations to Q8_0 internally; its error against the oracle
+// is around 1e-2 relative RMS, against 1e-7 for the Metal mat-vec kernel and
+// around 1e-4 for the mat-mat kernel (half tiles).
 // Usage: test-tq-metal [metal_tol] [cpu_tol]
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -122,7 +125,8 @@ int main(int argc, char ** argv) {
     const Case cases[] = {
         { GGML_TYPE_TQ1_P, 3200, 37, 1,  1, 1, GGML_TYPE_F32, true,  0 },
         { GGML_TYPE_TQ1_P, 3200, 37, 3,  1, 1, GGML_TYPE_F32, true,  0 },
-        { GGML_TYPE_TQ1_P, 3200, 64, 17, 1, 1, GGML_TYPE_F32, false, 0 }, // mat-mat: strict from the prefill PR
+        { GGML_TYPE_TQ1_P, 3200, 64, 17, 1, 1, GGML_TYPE_F32, true,  0 },
+        { GGML_TYPE_TQ1_P, 3200, 37, 17, 1, 1, GGML_TYPE_F16, true,  0 },
         { GGML_TYPE_TQ1_P, 5120, 33, 1,  1, 1, GGML_TYPE_F32, true,  0 },
         { GGML_TYPE_TQ1_P,  160, 1,  1,  1, 1, GGML_TYPE_F32, true,  0.25 }, // one block: CPU Q8 error is larger here
         { GGML_TYPE_TQ1_P,  320, 5,  3,  2, 2, GGML_TYPE_F32, true,  0 },
@@ -141,7 +145,9 @@ int main(int argc, char ** argv) {
         }
         const std::vector<float> x = rand_x(rng, (size_t) cs.B2 * (size_t) cs.B3 * (size_t) cs.T * (size_t) cs.K);
         fails += check_case("metal", metal, cpu, cs.strict ? metal_tol : cpu_tol, cs, wref, wb, x);
-        fails += check_case("cpu  ", cpu, cpu, cs.ctol > 0.0 ? cs.ctol : cpu_tol, cs, wref, wb, x);
+        if (cs.act == GGML_TYPE_F32) { // the CPU backend has no TQ1_P/TQ1_0 x F16 path
+            fails += check_case("cpu  ", cpu, cpu, cs.ctol > 0.0 ? cs.ctol : cpu_tol, cs, wref, wb, x);
+        }
     }
 
     ggml_backend_free(cpu);

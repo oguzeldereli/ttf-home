@@ -1522,10 +1522,12 @@ static bool ggml_metal_supports_mul_mat_op(
         return false;
     }
 
-    // TQ1_P: only the F32 mat-vec kernel exists (no mat-mat, no MUL_MAT_ID yet);
-    // anything else keeps the CPU fallback.
+    // TQ1_P: mat-vec kernel for F32 activations, mat-mat kernels for F32/F16
+    // activations; no MUL_MAT_ID yet. Anything else keeps the CPU fallback.
     if (op->src[0]->type == GGML_TYPE_TQ1_P) {
-        return op->op == GGML_OP_MUL_MAT && op->src[1]->type == GGML_TYPE_F32 && !mm_path && op->src[0]->ne[0] % 160 == 0;
+        return op->op == GGML_OP_MUL_MAT && op->src[0]->ne[0] % 160 == 0 &&
+               ((op->src[1]->type == GGML_TYPE_F32 && !mm_path) ||
+                (mm_path && (op->src[1]->type == GGML_TYPE_F32 || op->src[1]->type == GGML_TYPE_F16)));
     }
 
     if (op->src[1]->type != GGML_TYPE_F16) {
