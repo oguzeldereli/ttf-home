@@ -1522,6 +1522,14 @@ static bool ggml_metal_supports_mul_mat_op(
         return false;
     }
 
+    // TQ1_P: mat-vec kernel for F32 activations, mat-mat kernels for F32/F16
+    // activations; no MUL_MAT_ID yet. Anything else keeps the CPU fallback.
+    if (op->src[0]->type == GGML_TYPE_TQ1_P) {
+        return op->op == GGML_OP_MUL_MAT && op->src[0]->ne[0] % 160 == 0 &&
+               ((op->src[1]->type == GGML_TYPE_F32 && !mm_path) ||
+                (mm_path && (op->src[1]->type == GGML_TYPE_F32 || op->src[1]->type == GGML_TYPE_F16)));
+    }
+
     if (op->src[1]->type != GGML_TYPE_F16) {
         return true;
     }
@@ -1968,6 +1976,7 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
         case GGML_OP_GET_ROWS:
             return op->src[0]->type != GGML_TYPE_NVFP4 &&
                    op->src[0]->type != GGML_TYPE_TQ1_0 &&
+                   op->src[0]->type != GGML_TYPE_TQ1_P &&
                    op->src[0]->type != GGML_TYPE_F8_E4M3;
         case GGML_OP_SET_ROWS:
             {

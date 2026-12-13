@@ -719,6 +719,18 @@ void dequantize_iq4_xs(device const block_iq4_xs * xb, short il, thread type4x4 
     }
 }
 
+// TQ1_P element decode: element 32*n + b of the 160-trit block is digit n of
+// byte b, digit = ((byte * 3^n) mod 256) * 3 >> 8 in {0,1,2}; trit = digit - 1.
+inline int tq1_p_trit(device const block_tq1_p * xb, short e) {
+    const short n = e / 32;
+    uint pow3 = 1;
+    for (short j = 0; j < n; ++j) {
+        pow3 *= 3;
+    }
+    const uint p = ((uint) xb->qs[e % 32] * pow3) & 0xFFu;
+    return (int) ((p * 3u) >> 8) - 1;
+}
+
 template <typename type4x4>
 void dequantize_tq2_0(device const block_tq2_0 * xb, short il, thread type4x4 & reg) {
     device const uint8_t * qs = xb->qs;
@@ -733,6 +745,20 @@ void dequantize_tq2_0(device const block_tq2_0 * xb, short il, thread type4x4 & 
         const int byte = ((i >> 7) & 1) * 32 + (i & 31);
         const int l = (i >> 5) & 3;
         reg_f[k/4][k%4] = d * (float)(((qs[byte] >> (2*l)) & 3) - 1);
+    }
+
+    reg = (type4x4) reg_f;
+}
+
+// TQ1_P: 160 trits per 32-byte block, no scale; il selects 16 consecutive
+// elements (10 per block), decoded by tq1_p_trit.
+template <typename type4x4>
+void dequantize_tq1_p(device const block_tq1_p * xb, short il, thread type4x4 & reg) {
+    float4x4 reg_f;
+
+    const short base = il * 16;
+    for (int k = 0; k < 16; k++) {
+        reg_f[k/4][k%4] = (float) tq1_p_trit(xb, base + k);
     }
 
     reg = (type4x4) reg_f;
