@@ -356,6 +356,40 @@ def _hf_dir_for(hf_dir: Path, ck: TTFCheckpoint, tmp: Path) -> Path:
 LLAMA2_TOKENIZER = "~/.cache/huggingface/hub/models--hf-internal-testing--llama-tokenizer/snapshots/" \
                    "d02ad6cb9dd2c2296a6332199fa2fdca5938fef0"
 
+# generous relative-RMS bounds for the read-back embedding/head check: they catch
+# truncation, layout and wrong-tensor writes (error ~1), not quantizer choices
+_EMB_RMS = {"F32": 1e-5, "F16": 0.01, "BF16": 0.01, "Q8_0": 0.02, "Q6_K": 0.06,
+            "Q5_K": 0.10, "Q4_K": 0.10, "Q4_1": 0.15}
+
+
+def _verify_export(out, ck, log):
+    """re-read the written GGUF: the embedding and head must be present with the expected shapes and
+    dequantize close to the checkpoint's float tensors, and one ternary weight must decode as trits
+    times a row scale (the reader's own assert). Raises AssertionError on any mismatch."""
+    from .gguf_import import GGUF, TERN_TYPES
+
+    g = GGUF(out)
+    emb_src = ck.floats.get("model.embed_tokens.weight")
+    head_src = ck.floats.get("lm_head.weight", emb_src)   # tied head: the embedding tensor
+    for gname, src in (("token_embd.weight", emb_src), ("output.weight", head_src)):
+        if not g.has(gname):
+            if gname == "output.weight" and head_src is emb_src:
+                continue                                    # tied embeddings: no separate output tensor
+            raise AssertionError(f"{gname}: missing from the written GGUF")
+        w = g.float(gname)
+        if src is not None:
+            s = src.float()
+            assert tuple(w.shape) == tuple(s.shape), f"{gname}: shape {tuple(w.shape)} != checkpoint {tuple(s.shape)}"
+            rel = float(((w - s) ** 2).mean().sqrt() / (s ** 2).mean().sqrt().clamp_min(1e-30))
+            bound = _EMB_RMS.get(g.qtype(gname).name, 0.15)
+            assert rel <= bound, f"{gname}: read-back rel-RMS {rel:.4f} exceeds {bound} for {g.qtype(gname).name}"
+            log(f"TTF verify: {gname} {g.qtype(gname).name} rel-RMS {rel:.4f} (bound {bound})")
+    for name, t in sorted(g.t.items()):
+        if t.tensor_type in TERN_TYPES - {QT.Q8_0} and name.endswith(".weight"):
+            g.trits(name)
+            log(f"TTF verify: ternary tensor {name} decodes as trits x row scale")
+            break
+
 
 def export(ckpt, hf_dir, out, wtype="tq2_0", emb=None, head=None, log=print):
     """hf_dir: the base model's config and tokenizer (conversions), or for a model trained from scratch the
@@ -375,6 +409,7 @@ def export(ckpt, hf_dir, out, wtype="tq2_0", emb=None, head=None, log=print):
         model = _make_class(base, ck, WTYPES[wtype], FTYPES_EMB[emb], FTYPES_EMB[head], log)(
             tmp, FTYPES[wtype], Path(out), eager=True)
         model.write()
+        _verify_export(Path(out), ck, log)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return out
